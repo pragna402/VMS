@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vehicle Management System</title>
+<style>
+  :root { --bg:#eef1f4; --card:#fff; --text:#17212b; --line:#cbd3dc; --accent:#1f7a46; }
+  @media (prefers-color-scheme: dark) {
+    :root { color-scheme:dark; --bg:#121a22; --card:#1b2530; --text:#e8eef4; --line:#344353; --accent:#2e8b57; }
+  }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--text); }
+  header { background:var(--accent); color:#fff; padding:16px; }
+  h1 { margin:0; font-size:1.3rem; }
+  main { max-width:860px; margin:auto; padding:16px; }
+  nav { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+  input,select,button { font:inherit; padding:8px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--text); }
+  button { cursor:pointer; }
+  button.on { background:var(--accent); color:#fff; }
+  form { display:grid; gap:8px; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); margin-bottom:12px; }
+  label { display:grid; gap:4px; font-size:.85rem; }
+  .cards { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); margin:12px 0; }
+  .cards button { text-align:left; padding:16px; border-radius:12px; border-top:5px solid var(--accent); }
+  .cards strong { display:block; font-size:1.15rem; margin-bottom:4px; }
+  .scroll { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; background:var(--card); }
+  th,td { border:1px solid var(--line); padding:8px; text-align:left; white-space:nowrap; }
+</style>
+</head>
+<body>
+<header><h1>Vehicle Management System</h1></header>
+<main>
+  <nav id="nav"></nav>
+  <p id="msg" role="status"></p>
+  <div id="view"></div>
+</main>
+<script>
+// Demo logins only. A real system must check passwords on a server.
+const users = {
+  admin:   { pass:"admin123",   role:"admin" },
+  manager: { pass:"manager123", role:"manager" },
+  ravi:    { pass:"driver123",  role:"driver", name:"Ravi" }
+};
+
+// Sample data. It resets when the page is refreshed.
+const data = {
+  Vehicles: [{ number:"KA01AB1234", type:"Car", model:"Swift", fuel:"Petrol", status:"Available" }],
+  Drivers: [{ name:"Ravi", phone:"9000000000", licence:"KA-DL-001", expiry:"2027-01-10", vehicle:"KA01AB1234" }],
+  Trips: [],
+  Fuel: [{ vehicle:"KA01AB1234", date:"2026-12-05", litres:"20", cost:"2050" }],
+  Maintenance: [{ vehicle:"KA01AB1234", date:"2026-12-12", work:"Oil change", cost:"1800" }],
+  Documents: [{ vehicle:"KA01AB1234", document:"Insurance", due:"2027-01-05" }]
+};
+
+// Each field is [key, label, input type or list of choices]
+const numbers = () => data.Vehicles.map(v => v.number);
+const names = () => data.Drivers.map(d => d.name);
+const fields = {
+  Vehicles: [["number","Registration number"],["type","Type",["Car","Bike","Bus","Truck"]],["model","Model"],["fuel","Fuel",["Petrol","Diesel","CNG","Electric"]],["status","Status",["Available","In use","In repair"]]],
+  Drivers: [["name","Name"],["phone","Phone","tel"],["licence","Licence number"],["expiry","Licence expiry","date"],["vehicle","Assigned vehicle",numbers]],
+  Trips: [["vehicle","Vehicle",numbers],["driver","Driver",names],["route","Route"],["km","Distance (km)","number"],["date","Date","date"]],
+  Fuel: [["vehicle","Vehicle",numbers],["date","Date","date"],["litres","Litres","number"],["cost","Cost (₹)","number"]],
+  Maintenance: [["vehicle","Vehicle",numbers],["date","Date","date"],["work","Service or repair"],["cost","Cost (₹)","number"]],
+  Documents: [["vehicle","Vehicle",numbers],["document","Document",["Insurance","Pollution certificate","Road tax","Service"]],["due","Due date","date"]]
+};
+
+let user = null, page = "Dashboard", editing = null;
+const $ = id => document.getElementById(id);
+const say = text => $("msg").textContent = text;
+
+function make(tag, text = "", props = {}) {
+  const el = Object.assign(document.createElement(tag), props);
+  el.textContent = text;
+  return el;
+}
+const button = (text, onclick) => make("button", text, { type:"button", onclick });
+
+function table(heads, rows) {
+  const t = make("table");
+  [heads, ...rows].forEach((row, i) => {
+    const tr = t.insertRow();
+    row.forEach(cell => {
+      const td = make(i ? "td" : "th");
+      td.append(cell);
+      tr.append(td);
+    });
+  });
+  const box = make("div", "", { className:"scroll" });
+  box.append(t);
+  return box;
+}
+
+function render() {
+  $("nav").replaceChildren();
+  $("view").replaceChildren();
+  if (!user) return login();
+  const pages = user.role === "driver" ? ["Trips"] : ["Dashboard", ...Object.keys(data), "Reports"];
+  pages.forEach(p => {
+    const b = button(p, () => { page = p; editing = null; say(""); render(); });
+    if (p === page) b.className = "on";
+    $("nav").append(b);
+  });
+  $("nav").append(button("Log out", () => { user = null; editing = null; say(""); render(); }));
+  if (page === "Dashboard") dashboard();
+  else if (page === "Reports") reports();
+  else records();
+}
+
+function card(title, text, onclick) {
+  const b = button("", onclick);
+  b.append(make("strong", title), make("span", text));
+  return b;
+}
+
+function login() {
+  const enter = key => {
+    user = users[key];
+    page = user.role === "driver" ? "Trips" : "Dashboard";
+    say("");
+    render();
+  };
+  const cards = make("div", "", { className:"cards" });
+  cards.append(
+    card("🛠️ Enter as Admin", "Manage everything, including deleting records.", () => enter("admin")),
+    card("📋 Enter as Manager", "Add vehicles and approve trips.", () => enter("manager")),
+    card("🚗 Enter as Driver", "Request a trip and check its status.", () => enter("ravi")));
+  $("view").append(make("h2", "Welcome! Who are you?"),
+    make("p", "Tap one box to log in. No password is needed in this demo."), cards);
+}
+
+const help = {
+  Vehicles: "Add your vehicles here first.",
+  Drivers: "Add drivers and give each one a vehicle.",
+  Trips: "Request a trip. A manager approves it, then marks it complete.",
+  Fuel: "Record every fuel filling.",
+  Maintenance: "Record services and repairs.",
+  Documents: "Add due dates to get reminders on the dashboard."
+};
+
+function dashboard() {
+  const count = s => data.Vehicles.filter(v => v.status === s).length;
+  $("view").append(table(["Total vehicles","Available","In use","In repair"],
+    [[data.Vehicles.length, count("Available"), count("In use"), count("In repair")]]));
+
+  const cards = make("div", "", { className:"cards" });
+  Object.keys(help).forEach(p =>
+    cards.append(card(p, help[p], () => { page = p; editing = null; say(""); render(); })));
+  $("view").append(make("h2", "What do you want to do?"), cards);
+
+  const limit = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  const due = [
+    ...data.Documents.map(d => [d.vehicle, d.document, d.due]),
+    ...data.Drivers.map(d => [d.name, "Driving licence", d.expiry])
+  ].filter(x => x[2] <= limit).sort((a, b) => a[2].localeCompare(b[2]));
+
+  $("view").append(make("h2", "Due in the next 30 days"),
+    due.length ? table(["For","Item","Date","Alert"],
+      due.map(x => [...x, x[2] < today ? "Overdue" : "Due soon"]))
+    : make("p", "Nothing is due."));
+}
+
+function records() {
+  const list = data[page], cols = fields[page], driver = user.role === "driver";
+  const form = make("form"), inputs = {};
+  cols.forEach(([key, label, type = "text"]) => {
+    if (driver && key === "driver") return;
+    const choices = typeof type === "function" ? type() : Array.isArray(type) ? type : null;
+    const input = make(choices ? "select" : "input");
+    if (choices) choices.forEach(c => input.append(make("option", c)));
+    else { input.type = type; if (type === "number") { input.min = 0; input.step = "any"; } }
+    input.required = true;
+    if (editing) {
+      input.value = editing[key];
+      // Other records point to these, so they stay fixed
+      input.disabled = (page === "Vehicles" && key === "number") || (page === "Drivers" && key === "name");
+    }
+    const wrap = make("label", label);
+    wrap.append(input);
+    form.append(wrap);
+    inputs[key] = input;
+  });
+  form.append(make("button", editing ? "Save changes" : driver ? "Request trip" : "Add"));
+  form.onsubmit = e => {
+    e.preventDefault();
+    const item = {};
+    for (const key in inputs) item[key] = inputs[key].value.trim();
+    const id = page === "Vehicles" ? "number" : page === "Drivers" ? "name" : null;
+    if (id && !editing && list.some(x => x[id].toLowerCase() === item[id].toLowerCase()))
+      return say("That entry already exists.");
+    if (editing) Object.assign(editing, item);
+    else {
+      if (page === "Trips") Object.assign(item, { status:"Pending", driver: driver ? user.name : item.driver });
+      list.push(item);
+    }
+    editing = null;
+    say("Saved.");
+    render();
+  };
+
+  const rows = list.filter(x => !driver || x.driver === user.name).map(item => {
+    const actions = make("span");
+    if (page === "Trips" && !driver) {
+      const car = data.Vehicles.find(v => v.number === item.vehicle);
+      if (item.status === "Pending") actions.append(button("Approve", () => {
+        if (car.status !== "Available") return say("That vehicle is not available.");
+        item.status = "Approved"; car.status = "In use"; say("Trip approved."); render();
+      }));
+      if (item.status === "Approved") actions.append(button("Complete", () => {
+        item.status = "Completed"; car.status = "Available"; say("Trip completed."); render();
+      }));
+    }
+    if (page !== "Trips") actions.append(button("Edit", () => { editing = item; render(); }));
+    if (user.role === "admin") actions.append(button("Delete", () => {
+      const used = Object.keys(data).some(k => k !== page && data[k].some(x =>
+        (page === "Vehicles" && x.vehicle === item.number) || (page === "Drivers" && x.driver === item.name)));
+      if (used) return say("Delete its linked records first.");
+      if (page === "Trips" && item.status === "Approved")
+        return say("Complete the trip before deleting it.");
+      list.splice(list.indexOf(item), 1);
+      editing = null;
+      render();
+    }));
+    const cells = cols.map(([key]) => item[key]);
+    if (page === "Trips") cells.push(item.status);
+    return [...cells, actions];
+  });
+
+  const heads = cols.map(c => c[1]);
+  if (page === "Trips") heads.push("Status");
+  const results = table([...heads, "Actions"], rows);
+  const search = make("input", "", { type:"search", placeholder:"Search", ariaLabel:"Search" });
+  search.oninput = () => results.querySelectorAll("tr").forEach((tr, i) =>
+    tr.hidden = i > 0 && !tr.textContent.toLowerCase().includes(search.value.toLowerCase()));
+  $("view").append(make("h2", page), make("p", help[page]), form, search, results);
+}
+
+function reports() {
+  const months = {};
+  ["Fuel","Maintenance"].forEach(kind => data[kind].forEach(x => {
+    const m = months[x.date.slice(0, 7)] ||= { Fuel:0, Maintenance:0 };
+    m[kind] += Number(x.cost);
+  }));
+  $("view").append(make("h2", "Monthly expenses (₹)"),
+    table(["Month","Fuel","Maintenance","Total"],
+      Object.keys(months).sort().map(k =>
+        [k, months[k].Fuel, months[k].Maintenance, months[k].Fuel + months[k].Maintenance])));
+
+  const sum = (list, v, key) => list.filter(x => x.vehicle === v).reduce((t, x) => t + Number(x[key]), 0);
+  $("view").append(make("h2", "Vehicle usage and mileage"),
+    table(["Vehicle","Completed trips","Distance (km)","Fuel (litres)","km per litre"],
+      numbers().map(v => {
+        const trips = data.Trips.filter(t => t.vehicle === v && t.status === "Completed");
+        const km = sum(trips, v, "km"), litres = sum(data.Fuel, v, "litres");
+        return [v, trips.length, km, litres, km && litres ? (km / litres).toFixed(1) : "No data"];
+      })));
+}
+
+render();
+</script>
+</body>
+</html>
